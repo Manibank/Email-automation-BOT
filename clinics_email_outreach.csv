@@ -1,0 +1,14 @@
+EMAIL,PHONE,CLINIC NAME,ZIPCODE,STATE,OWNER NAME
+office@sunshinepediatrics.com,(212) 555-0101,SUNSHINE PEDIATRICS LLC,10001,NY,Dr. Robert Smith
+info@metrorehabcenter.com,(312) 555-0144,METRO REHABILITATION CENTER INC.,60601,IL,Jane Doe
+contact@centeroforthopedic.com,(415) 555-0199,CENTER OF ORTHOPEDIC CARE AND SPORTS MEDICINE PLLC,94102,CA,Dr. Alan Grant
+admin@valleyhealthassociates.org,(512) 555-0177,VALLEY HEALTH ASSOCIATES P.C.,78701,TX,Sarah Connor
+member.services@apta.org,(703) 555-0122,AMERICAN PHYSICAL THERAPY ASSOCIATION,22314,VA,APTA Director
+frontdesk@beaconfamilyhealth.com,(617) 555-0188,BEACON FAMILY HEALTH CARE LLC,02108,MA,Dr. Gregory House
+duplicate.test@beaconfamilyhealth.com,(617) 555-0188,BEACON FAMILY HEALTH CARE LLC,02108,MA,Dr. Gregory House
+office@sunshinepediatrics.com,(212) 555-0101,SUNSHINE PEDIATRICS LLC,10001,NY,Dr. Robert Smith
+invalid-email-address,(404) 555-0155,ATLANTA INTERNAL MEDICINE,30303,GA,Dr. Marcus Welby
+appointments@pacificwellnessclinic.com,(206) 555-0133,PACIFIC WELLNESS AND RECOVERY CLINIC,98101,WA,Dr. Michaela Quinn
+hello@desertcardiology.com,(480) 555-0111,DESERT CARDIOLOGY PARTNERS CORP.,85001,AZ,Dr. Leonard McCoy
+info@highlandneurology.com,(303) 555-0166,HIGHLAND NEUROLOGY INSTITUTE,80202,CO,Dr. Beverly Crusher
+reception@coastalpediatriccare.com,(305) 555-0123,COASTAL PEDIATRIC CARE OF MIAMI LLC,33101,FL,Dr. John Dorian

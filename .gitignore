@@ -1,0 +1,10 @@
+# Secrets and runtime state
+.env
+bot_state.json
+sent_emails.csv
+suppression.csv
+bot.log
+report_*.txt
+.installed
+__pycache__/
+*.pyc

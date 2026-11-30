@@ -1,0 +1,14 @@
+# Email Bot Configuration
+# Edit values after the '=' sign. Do not change variable names.
+
+# Your full name or sender display name
+sender_name=Usman Haider
+
+# Physical mailing address (leave blank if none)
+business_address=
+
+# Maximum emails to send per day (Hard cap is 50/day; values over 50 are automatically capped at 50)
+daily_cap=50
+
+# Set to 'yes' if you have already phoned these clinics, or 'no' for cold outreach
+all_contacts_were_called=yes

@@ -1,0 +1,5 @@
+# Email Bot Dependencies
+# Python 3.9+ includes smtplib, imaplib, email, and csv natively.
+# tzdata ensures IANA timezones work on Windows without relying on system tzdata.
+tzdata>=2024.1
+python-dotenv>=1.0.0
