@@ -4,8 +4,8 @@
 # Your full name or sender display name
 sender_name=Usman Haider
 
-# Physical mailing address (leave blank if none)
-business_address=
+# Physical mailing address (REQUIRED for CAN-SPAM compliance; bot refuses to send if empty)
+business_address=Five Bit Solutions, Austin, TX 78731
 
 # Maximum emails to send per day (Hard cap is 50/day; values over 50 are automatically capped at 50)
 daily_cap=50

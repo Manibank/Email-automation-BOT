@@ -546,8 +546,9 @@ def load_signature():
 def build_email_message(sender_name, sender_email, recipient_email, clinic_name, subject, body_template, business_address):
     """
     Builds a compliant multipart MIME message (plain text + clean HTML).
-    Adds TO: and CLINIC: sections based on recipient details.
-    Includes signature and opt-out notice without placeholder addresses.
+    Greeting is always 'Hello,'.
+    Does NOT include TO: or CLINIC: in the email body (logged to bot.log instead).
+    Includes signature, business address, and opt-out notice in footers.
     """
     # Replace placeholders
     rendered_subject = subject.replace("{clinic_name}", clinic_name).replace("{sender_name}", sender_name)
@@ -555,31 +556,22 @@ def build_email_message(sender_name, sender_email, recipient_email, clinic_name,
 
     rendered_body = body_template.replace("{clinic_name}", clinic_name).replace("{sender_name}", sender_name)
 
-    # Recipient details header
-    recipient_header_plain = f"TO: {recipient_email}\nCLINIC: {clinic_name}\n\n"
-    recipient_header_html = (
-        f"<div style='margin-bottom: 18px; font-size: 13px; color: #333;'>"
-        f"<div><strong>TO:</strong> {recipient_email}</div>"
-        f"<div><strong>CLINIC:</strong> {clinic_name}</div>"
-        f"</div>"
-    )
-
-    # Signature & Compliance footer
+    # Footers (Plain text & HTML)
+    clean_address = business_address.strip() if business_address else ""
     sig = load_signature()
-    addr_line = f"\n\n{business_address.strip()}" if (business_address and business_address.strip()) else ""
-    if sig:
-        plain_footer = f"\n\n{sig}{addr_line}\n\nReply STOP to opt out"
-    else:
-        plain_footer = f"\n\n---\n{sender_name}{addr_line}\n\nReply STOP to opt out"
 
-    plain_content = recipient_header_plain + rendered_body + plain_footer
+    if sig:
+        plain_footer = f"\n\n{sig}\n\n{clean_address}\n\nReply STOP to opt out"
+    else:
+        plain_footer = f"\n\n---\n{sender_name}\n\n{clean_address}\n\nReply STOP to opt out"
+
+    plain_content = rendered_body + plain_footer
 
     # Convert paragraphs to simple HTML
     paragraphs = rendered_body.split("\n\n")
     html_paragraphs = "".join(f"<p style='margin: 0 0 14px 0; line-height: 1.5; color: #222;'>{p.replace(chr(10), '<br>')}</p>" for p in paragraphs)
 
     # HTML Signature & Compliance formatting
-    address_html = f"<div>{business_address.strip()}</div>" if (business_address and business_address.strip()) else ""
     if sig:
         sig_html = sig.replace("\n", "<br>")
         sig_html = re.sub(r"\[([^\]]+)\]\(mailto:([^\)]+)\)", r'<a href="mailto:\2" style="color: #0b66c2; text-decoration: none;">\1</a>', sig_html)
@@ -589,13 +581,13 @@ def build_email_message(sender_name, sender_email, recipient_email, clinic_name,
   {sig_html}
 </div>
 <div style="margin-top: 15px; font-size: 11px; color: #777;">
-  {address_html}
+  <div>{clean_address}</div>
   <div style="margin-top: 5px;"><small>Reply STOP to opt out</small></div>
 </div>"""
     else:
         footer_block = f"""<div style="margin-top: 30px; padding-top: 15px; border-top: 1px solid #ddd; font-size: 12px; color: #666;">
   <div><strong>{sender_name}</strong></div>
-  {address_html}
+  <div style="margin-top: 5px;">{clean_address}</div>
   <div style="margin-top: 8px;"><small>Reply STOP to opt out</small></div>
 </div>"""
 
@@ -608,7 +600,6 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helv
 </style>
 </head>
 <body>
-{recipient_header_html}
 {html_paragraphs}
 {footer_block}
 </body>
@@ -736,13 +727,34 @@ def check_responses_via_imap(gmail_user, gmail_pass):
                     continue
 
                 # 2. Detect Opt-Outs
-                opt_out_keywords = ["stop", "unsubscribe", "remove me", "please remove", "opt out", "take me off", "do not email", "not interested"]
-                is_opt_out = False
-                # Check for single word 'stop' or explicit opt-out phrases
-                if re.search(r"\bstop\b", lower_body[:300]) or any(k in lower_body[:300] or k in lower_subj for k in opt_out_keywords):
-                    is_opt_out = True
-                    add_to_suppression(sender_addr, "Opt-out requested")
-                    results["opt_outs"].append(sender_addr)
+                opt_out_keywords = ["stop", "unsubscribe", "remove me", "opt out", "please remove", "take me off", "do not email", "not interested"]
+                
+                clean_body_for_check = re.sub(r"^[>\s\r\n]+", "", body_text).strip()
+                lower_clean_body = clean_body_for_check.lower()
+                words = clean_body_for_check.split()
+                word_count = len(words)
+
+                # Rule 5: Only treat as opt-out if short (< ~30 words) or starts with opt-out phrase
+                starts_with_opt_out = (
+                    any(lower_clean_body.startswith(k) for k in opt_out_keywords)
+                    or any(lower_subj.startswith(k) for k in opt_out_keywords)
+                )
+
+                short_with_keyword = (
+                    word_count <= 30
+                    and (
+                        bool(re.search(r"\bstop\b", lower_clean_body))
+                        or any(k in lower_clean_body for k in opt_out_keywords)
+                    )
+                )
+
+                if starts_with_opt_out or short_with_keyword:
+                    snippet = " ".join(clean_body_for_check.split())[:160]
+                    add_to_suppression(sender_addr, f"Opt-out: '{snippet}'")
+                    results["opt_outs"].append({
+                        "email": sender_addr,
+                        "snippet": snippet,
+                    })
                     continue
 
                 # 3. Detect Auto-Replies
@@ -842,7 +854,12 @@ def write_run_report(sent_count, failed_count, remaining_unsent, response_data, 
     if response_data.get("opt_outs"):
         lines.extend(["", "--- OPT-OUTS (AUTOMATICALLY SUPPRESSED) ---"])
         for o in response_data["opt_outs"]:
-            lines.append(f"• {o}")
+            if isinstance(o, dict):
+                lines.append(f"• {o['email']}")
+                lines.append(f"  Snippet: \"{o.get('snippet', '')}\"")
+                lines.append("")
+            else:
+                lines.append(f"• {o}")
 
     lines.extend(["", "=" * 60, ""])
 
@@ -861,6 +878,13 @@ def run_test_send(test_email):
     logger.info(f"Initiating single test send to: {test_email}")
     env = load_env()
     config = load_config()
+
+    # Rule 1: Check business address
+    if not config.get("business_address") or not config["business_address"].strip():
+        err_msg = "Refusal to send: 'business_address' in config.txt is empty! A physical business address is required."
+        logger.critical(err_msg)
+        print(f"\n[ERROR] {err_msg}\nPlease configure business_address in config.txt.\n")
+        return False
 
     gmail_user = env.get("GMAIL_ADDRESS", "").strip()
     gmail_pass = env.get("GMAIL_APP_PASSWORD", "").strip()
@@ -907,37 +931,57 @@ def run_outreach(dry_run=False, ignore_window=False):
     """
     Main outreach orchestration:
     1. Loads config, environment, state.
-    2. Calculates warm-up cap and window constraints.
-    3. Cleans contact list.
-    4. Connects to Gmail and sends emails with safe pacing.
-    5. Saves state after EVERY send.
-    6. Checks IMAP for replies/bounces/opt-outs.
-    7. Generates daily report.
+    2. Validates business address.
+    3. Calculates warm-up cap and window constraints.
+    4. Cleans contact list.
+    5. Connects to Gmail and sends emails with safe pacing.
+    6. Saves state after EVERY send.
+    7. Checks IMAP for replies/bounces/opt-outs.
+    8. Generates daily report.
     """
-    logger.info("=" * 60)
-    logger.info("Starting Medical Clinic Outreach Bot")
-    if dry_run:
-        logger.info("MODE: DRY RUN (Simulation only - no emails will be sent)")
-    logger.info("=" * 60)
-
-    # 1. Load configuration & environment
+    # 1. Load configuration, environment & state
     config = load_config()
     env = load_env()
     state = load_bot_state()
 
-    gmail_user = env.get("GMAIL_ADDRESS", "").strip()
-    gmail_pass = env.get("GMAIL_APP_PASSWORD", "").strip()
-
-    # 2. Warm-up calculation
+    # Rule 6: Show campaign day and today's allowed count at start of every run
     campaign_day = state.get("campaign_day", 1)
     warmup_cap = calculate_warmup_cap(campaign_day)
     effective_daily_cap = min(warmup_cap, config["daily_cap"])
     sent_today = state.get("sent_today", 0)
     remaining_today = max(0, effective_daily_cap - sent_today)
 
-    logger.info(f"Campaign Warm-up Day: {campaign_day}")
-    logger.info(f"Calculated Daily Cap: {warmup_cap} | Config Cap: {config['daily_cap']} | Effective Cap: {effective_daily_cap}")
-    logger.info(f"Sent Today: {sent_today} | Remaining Allowed Today: {remaining_today}")
+    print("\n" + "=" * 65)
+    print("                MEDICAL CLINIC OUTREACH BOT")
+    print(f"  • Campaign Warm-up Day:       Day {campaign_day}")
+    print(f"  • Today's Allowed Send Count: {effective_daily_cap} emails (Warm-up: {warmup_cap}, Config Cap: {config['daily_cap']})")
+    print(f"  • Sent Today So Far:          {sent_today}")
+    print(f"  • Remaining Allowed Today:    {remaining_today}")
+    if dry_run:
+        print("  • Mode:                       DRY RUN (Preview only - no emails sent)")
+    print("=" * 65 + "\n")
+
+    logger.info("=" * 60)
+    logger.info(f"Campaign Warm-up Day: {campaign_day} | Today's Allowed: {effective_daily_cap} | Sent Today: {sent_today} | Remaining Today: {remaining_today}")
+    if dry_run:
+        logger.info("MODE: DRY RUN (Simulation only - no emails will be sent)")
+    logger.info("=" * 60)
+
+    # Rule 1: Refuse to send if business_address is empty
+    business_address = (config.get("business_address") or "").strip()
+    if not business_address:
+        refusal_msg = (
+            "Refusal to send: 'business_address' in config.txt is empty!\n"
+            "A physical business address is legally required for CAN-SPAM compliance before sending any outreach.\n"
+            "Please open config.txt, add your business address, and run again."
+        )
+        logger.critical(refusal_msg)
+        print(f"\n{'!' * 65}\n[COMPLIANCE CHECK FAILED]\n{refusal_msg}\n{'!' * 65}\n")
+        write_run_report(0, 0, "N/A", {}, abort_reason="Refused to send: 'business_address' in config.txt is missing/empty.")
+        return
+
+    gmail_user = env.get("GMAIL_ADDRESS", "").strip()
+    gmail_pass = env.get("GMAIL_APP_PASSWORD", "").strip()
 
     # 3. Check send window
     is_in_window, remaining_window_seconds, window_explanation = evaluate_send_window(override=ignore_window or dry_run)
@@ -945,7 +989,6 @@ def run_outreach(dry_run=False, ignore_window=False):
 
     if not is_in_window and not (dry_run or ignore_window):
         logger.info("Bot is outside the allowed send window. Exiting safely.")
-        # Check IMAP even outside send window so responses are processed
         response_data = check_responses_via_imap(gmail_user, gmail_pass)
         write_run_report(0, 0, "N/A", response_data, abort_reason="Run attempted outside allowed send window.")
         return
@@ -970,7 +1013,6 @@ def run_outreach(dry_run=False, ignore_window=False):
     target_send_count = min(remaining_today, len(contacts))
 
     # Pacing and late-start calculation:
-    # "If started late, send fewer rather than rushing. Spread sends randomly across the remaining window time."
     if remaining_window_seconds > 0 and not (ignore_window or dry_run):
         max_possible_sends = int(remaining_window_seconds // MIN_SPACING_SECONDS)
         if max_possible_sends < target_send_count:
@@ -1010,26 +1052,33 @@ def run_outreach(dry_run=False, ignore_window=False):
         logger.info("-" * 60)
         logger.info(f"DRY RUN PREVIEW: {len(batch_to_send)} emails planned")
         logger.info("-" * 60)
-        for idx, contact in enumerate(batch_to_send, 1):
+        samples_to_show = min(3, len(batch_to_send))
+        for idx in range(samples_to_show):
+            contact = batch_to_send[idx]
+            # Rule 2: Log TO and CLINIC to bot.log instead of email body
+            logger.info(f"[DRY RUN LOG] Target Recipient -> TO: {contact['email']} | CLINIC: {contact['clinic_name']} (State: {contact['state']})")
             subj_tmpl = random.choice(subjects)
             body_tmpl = random.choice(bodies)
             msg, final_subject, plain_body = build_email_message(
                 sender_name=config["sender_name"],
-                sender_email=gmail_user or "sample.sender@fivebitsolutions.com",
+                sender_email=gmail_user or "usman.h@fivebitsolutions.com",
                 recipient_email=contact["email"],
                 clinic_name=contact["clinic_name"],
                 subject=subj_tmpl,
                 body_template=body_tmpl,
                 business_address=config["business_address"],
             )
-            print(f"\n--- [SAMPLE {idx}/{len(batch_to_send)}] ---")
-            print(f"TO:      {contact['email']} (State: {contact['state']})")
-            print(f"CLINIC:  {contact['clinic_name']}")
+            html_body = msg.get_payload(1).get_payload(decode=True).decode("utf-8")
+            print(f"\n{'=' * 65}")
+            print(f"SAMPLE {idx + 1} OF {samples_to_show} (Recipient: {contact['email']})")
+            print(f"{'=' * 65}")
             print(f"SUBJECT: {final_subject}")
-            print("BODY:")
+            print("\n--- [PLAIN TEXT VERSION] ---")
             print(plain_body)
-            print("-" * 60)
-        
+            print("\n--- [HTML VERSION] ---")
+            print(html_body)
+            print(f"{'=' * 65}\n")
+
         remaining_unsent = len(contacts)
         response_data = {"replies": [], "bounces": [], "opt_outs": [], "auto_replies": []}
         write_run_report(0, 0, remaining_unsent, response_data, abort_reason="Dry Run Simulation Only")
@@ -1056,6 +1105,9 @@ def run_outreach(dry_run=False, ignore_window=False):
                     logger.warning("Send window closed during execution. Halting further sends safely.")
                     abort_reason = "Send window ended while processing batch."
                     break
+
+            # Rule 2: Log TO and CLINIC to bot.log instead of email body
+            logger.info(f"Preparing send -> TO: {contact['email']} | CLINIC: {contact['clinic_name']} (State: {contact['state']})")
 
             subj_tmpl = random.choice(subjects)
             body_tmpl = random.choice(bodies)
@@ -1088,18 +1140,49 @@ def run_outreach(dry_run=False, ignore_window=False):
                     logger.info(f"Waiting {sleep_time:.1f}s before next send...")
                     time.sleep(sleep_time)
 
+            # Rule 4: SMTP Error Handling
             except smtplib.SMTPAuthenticationError as e:
-                logger.critical(f"SMTP Auth Failure mid-run: {e}. Stopping immediately.")
-                abort_reason = f"SMTP Authentication Error: {e}"
+                logger.critical(f"Gmail SMTP Auth Failure (535): {e}. Stopping run safely.")
+                abort_reason = f"SMTP Authentication Error (535): {e}"
                 break
+            except smtplib.SMTPRecipientsRefused as e:
+                # Single-recipient rejection: e.g. 550 or invalid mailbox
+                failed_in_this_session += 1
+                logger.warning(f"Recipient {contact['email']} rejected by server (Hard Bounce): {e}. Adding to suppression.csv and continuing.")
+                add_to_suppression(contact["email"], f"Hard Bounce (RecipientsRefused: {e})")
+                continue
             except smtplib.SMTPResponseException as e:
-                # 421, 452 (Too many recipients), 550 (Daily quota exceeded)
-                logger.critical(f"Gmail SMTP Rate-Limit / Error response [{e.smtp_code}]: {e.smtp_error}. Stopping immediately.")
-                abort_reason = f"Gmail SMTP Rate-Limit / Block [{e.smtp_code}]: {e.smtp_error}"
-                break
+                code = e.smtp_code
+                error_msg = str(e.smtp_error or "").lower()
+                daily_limit_triggers = [
+                    "daily sending quota",
+                    "rate limit",
+                    "quota exceeded",
+                    "user rate limit",
+                    "account suspended",
+                    "sending limit",
+                    "blocked",
+                ]
+                is_daily_limit = any(k in error_msg for k in daily_limit_triggers)
+
+                if code in (421, 452) or is_daily_limit:
+                    logger.critical(f"Gmail Rate Limit / Quota Reached (SMTP {code}): {e.smtp_error}. Stopping run safely.")
+                    abort_reason = f"Gmail Rate Limit / Quota Reached [{code}]: {e.smtp_error}"
+                    break
+                elif code == 550:
+                    # Single-recipient rejection (550 Mailbox not found)
+                    failed_in_this_session += 1
+                    logger.warning(f"Recipient {contact['email']} rejected (SMTP 550 Hard Bounce): {e.smtp_error}. Adding to suppression.csv and continuing.")
+                    add_to_suppression(contact["email"], f"Hard Bounce (SMTP 550: {e.smtp_error})")
+                    continue
+                else:
+                    failed_in_this_session += 1
+                    logger.error(f"Failed sending to {contact['email']} (SMTP {code}): {e}")
+                    continue
             except Exception as e:
                 failed_in_this_session += 1
                 logger.error(f"Failed sending to {contact['email']}: {e}")
+                continue
 
     except smtplib.SMTPAuthenticationError as e:
         logger.critical(f"Failed to authenticate with Gmail: {e}")
